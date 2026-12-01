@@ -1,0 +1,238 @@
+%% =====================================================================================================
+%% DSA 8201 article: Kenya fertilizer-use forecasting.  Template: Elsevier CAS single column (cas-sc).
+%% Overleaf: https://www.overleaf.com/latex/templates/elseviers-cas-latex-single-column-template/rsnbvrmnptyq
+%% Sections follow the facilitator's guideline. Blocks marked \todo{} depend on notebook results (CAT 2).
+%% =====================================================================================================
+\documentclass[a4paper,fleqn]{cas-sc}
+
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array,tabularx,multirow}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric,arrows.meta,positioning,fit,calc}
+\usepackage[table]{xcolor}
+\usepackage{url}
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}      % remove before submission
+\newcommand{\Ucal}{U}                             % agricultural use (tonnes of nutrient)
+
+\begin{document}
+\let\WriteBookmarks\relax
+\def\floatpagepagefraction{1}
+\def\textpagefraction{.001}
+
+\shorttitle{Quality-aware forecasting of fertilizer use in Kenya}
+\shortauthors{[Surname] et~al.}
+
+\title[mode=title]{A Data-Quality-Aware Weighted Stacking Ensemble for Forecasting Agricultural Fertilizer Use in Kenya from FAOSTAT Nutrient, Trade and Land-Use Series}
+
+\author[1]{[Student full name]}[orcid=0000-0000-0000-0000]
+\cormark[1]
+\ead{[student e-mail]@strathmore.edu}
+\author[1]{Kennedy Senagi}
+\address[1]{Strathmore University, Nairobi, Kenya}
+\cortext[cor1]{Corresponding author}
+
+%% ------------------------------------------------------------------------------------------------ ABSTRACT
+\begin{abstract}
+\textbf{Introduction.} Fertilizer is Kenya's main route for replenishing soil nutrients, yet the country produces almost none and relies on imports and, since 2022, a national subsidy programme. National planners need forecasts of nitrogen (N), phosphate (P$_2$O$_5$) and potash (K$_2$O) use, but the official series are short and a large share of recent values is imputed by the Food and Agriculture Organization of the United Nations (FAO).
+\textbf{Problem.} Standard forecasters treat every observation as equally reliable, and common predictors such as imports reproduce the target through an accounting identity.
+\textbf{Method.} Three Kenya extracts from FAOSTAT (nutrients 1961--2024, products 2002--2024, land use 1961--2025) were audited, cleaned, integrated and explored with descriptive and diagnostic analytics (flag timeline, balance-identity test, level versus growth-rate correlation, stationarity, structural-break and clustering analysis). Nine baseline forecasters (naive, drift, exponential smoothing, ARIMA, ridge, random forest, XGBoost, ridge without external inputs and an equal-weight ensemble) were compared with a novel Flag-Aware Weighted Stacking Ensemble (FAWSE) that weights training samples by FAO data-quality flag and combines base forecasts with non-negative, time-aware weights. Models were evaluated with expanding-window validation, Diebold--Mariano tests and calibrated prediction intervals.
+\textbf{Results.} Total nutrient use rose from about 11\,100~t in 1961 to 323\,763~t in 2024; imputed use values almost equal imports minus exports, and level correlations with land and population are trend artefacts. The baseline ensemble reduced mean absolute error by 6--13\,\% against the naive benchmark. \todo{FAWSE result: best model, rMAE and significance on the 2011--2023 evaluation window, from notebook Sec.~7.9.} \todo{Deployed dashboard link.}
+\textbf{Conclusion.} Treating data quality as an explicit modelling input and reporting uncertainty bands makes national fertilizer forecasts more honest and usable, and the approach transfers to other countries whose official statistics mix observed and imputed values.
+\end{abstract}
+
+\begin{keywords}
+fertilizer demand forecasting \sep FAOSTAT \sep Kenya \sep data quality \sep ensemble learning \sep time-series validation
+\end{keywords}
+\maketitle
+
+%% ------------------------------------------------------------------------------------------------ 1 INTRO
+\section{Introduction}\label{sec:intro}
+Inorganic fertilizer is the main instrument for replenishing the nitrogen, phosphorus and potassium that crops remove from African soils, and accurate forecasts of its use have long been regarded as essential for governments and fertilizer firms planning procurement, logistics and policy \citep{parthasarathy1994}. Kenya is a particularly instructive case: the FAOSTAT records show negligible domestic production of all three nutrients, so national use is effectively determined by what is imported, and import decisions are made months before the planting season in which the product is applied.
+
+The last five years have made that planning problem harder. International fertilizer prices surged after 2021 and the Russian invasion of Ukraine, and household panel surveys in six Sub-Saharan African countries document the resulting changes in prices, availability, use and farmers' coping strategies \citep{amankwah2024}. In 2022 Kenya introduced an open-access National Fertilizer Subsidy Programme whose evaluation reports sizeable crowding-out of private-sector fertilizer use \citep{ayalew2024}, and general-equilibrium simulations of a 54\,\% subsidy show that its welfare effects depend on which crops are targeted \citep{omolo2023}. In the FAO series used here, total nutrient use fell by about 37\,\% in 2022 after peaking in 2020, a movement that no model built only on past use and trade could have anticipated.
+
+Statistical and machine-learning (ML) methods are both used to forecast such series, but the evidence on which is better is mixed. Early large-scale comparisons found ML methods dominated by simple statistical ones \citep{makridakis2018plos}; more recent work reports gains from ML and deep learning on large retail panels \citep{makridakis2022m5} yet mixed results on shorter, non-stationary business series and substantial extra computing cost \citep{makridakis2023dl}. Agricultural ML studies mostly predict crop yield from weather, satellite or management data \citep{kenduiywo2024,liu2024desra,shahhosseini2020} or forecast fertilizer \emph{prices} \citep{jana2024}; forecasts of national fertilizer \emph{use} from official statistics are comparatively rare. Reliable comparison also depends on the validation design, because random cross-validation is unsafe for dependent observations and out-of-sample schemes are preferred when series are non-stationary \citep{cerqueira2020,petropoulos2022}.
+
+Two features of the Kenyan statistics deepen the difficulty. First, the series are short (64 annual points) and large parts are not observed: FAO fills gaps by interpolation and by a balance equation (production plus imports equals exports plus use), so the forecast target is partly a function of the very trade variables a modeller would use as predictors. Second, reconstructed fertilizer data products are themselves model-based, as global gradient-boosting and statistical reconstructions of nutrient application rates illustrate \citep{coello2025,adalibieke2023}, which makes the reliability of each observation a modelling issue rather than a footnote. To our knowledge, no published forecaster for national fertilizer use treats the FAO quality flag as information.
+
+This study therefore makes four contributions. (i)~It builds a documented, leakage-safe analytical pipeline from three FAOSTAT domains for Kenya, including diagnostics that expose accounting identities and trend artefacts. (ii)~It proposes the Flag-Aware Weighted Stacking Ensemble (FAWSE), which down-weights imputed training targets and combines statistical and ML forecasts with non-negative weights learned only from errors observable at each forecast origin. (iii)~It benchmarks FAWSE against nine baseline forecasters under expanding-window validation with significance tests and calibrated intervals. (iv)~It deploys the forecasts in an interactive dashboard for planners.
+
+%% ------------------------------------------------------------------------------------------------ 2 LIT REVIEW
+\section{Literature Review}\label{sec:lit}
+We reviewed 16 studies from 2020--2025 (Table~\ref{tab:lit}) in four themes and critique their data, methods, evaluation and relevance to national fertilizer-use forecasting.
+
+\paragraph{Fertilizer use and policy in Kenya and Sub-Saharan Africa.} Evidence is dominated by micro-econometric and simulation studies. A Tobit analysis of 300 maize farmers in Kakamega found that subsidy participants applied about 86~kg\,ha$^{-1}$ against 74~kg\,ha$^{-1}$ for non-participants and identified farm size, education, market distance and credit as determinants of intensity \citep{mulupi2021}. The national 2022 subsidy was evaluated with fixed effects and an instrumental variable built from SMS receipt, and was found to crowd out private-sector use by roughly half \citep{ayalew2024}, while a calibrated general-equilibrium model compared subsidising food crops only with subsidising all crops \citep{omolo2023}. Cross-country phone surveys describe how smallholders responded to price shocks \citep{amankwah2024}. These studies explain \emph{why} use changes and flag a policy regime shift in 2022, but they are cross-sectional or short-panel, causal rather than predictive, and offer no out-of-sample forecasts of national tonnage.
+
+\paragraph{Machine learning in fertilizer and crop-input prediction.} Random forests were used on a large data-mining task to recommend nutrient application timing \citep{ikhlaq2023}, and a Boruta--wavelet--random-forest pipeline with explainable AI forecast global urea and DAP prices from roughly thirty years of monthly data, finding technical indicators more influential than macroeconomic ones at the global level but not at the local level \citep{jana2024}. Gradient boosting (XGBoost and HistGradientBoosting) with SHAP attribution has been used to reconstruct country- and crop-level N, P$_2$O$_5$ and K$_2$O application rates for 1961--2019 \citep{coello2025}, and a crop-specific N dataset for 1961--2020 was assembled from FAO and industry statistics with uncertainty estimates \citep{adalibieke2023}. These works are close to our variables, but they target prices, timing or spatial reconstruction, use hundreds of observations or many crops and countries, and do not forecast national use ahead in time. For Kenya, ML yield forecasting from weather, simulation and MODIS indices reached an RMSE of about 0.18~t\,ha$^{-1}$ in Homa Bay with random forests \citep{kenduiywo2024}; this is a spatial yield problem with rich covariates, not a short annual series.
+
+\paragraph{Statistical versus ML forecasting and evaluation design.} The M5 competition showed that ML methods have entered mainstream practice for large hierarchical retail series with exogenous information \citep{makridakis2022m5}, whereas a later study found that deep-learning gains over simple methods come with much higher computation and that evidence is mixed for shorter non-stationary data \citep{makridakis2023dl}; a broad review of forecasting theory stresses benchmarks, combination and careful evaluation \citep{petropoulos2022}. An empirical comparison of performance-estimation methods concluded that out-of-sample schemes repeated over several test periods are the most reliable for non-stationary series, while blocked cross-validation suits stationary ones \citep{cerqueira2020}. Our design adopts these lessons (benchmarks, expanding-window origins, significance tests) because our series are short and non-stationary.
+
+\paragraph{Ensembles and stacking in agriculture.} A dynamic stacking regression for corn yield combined eight base learners, selected them by an error threshold and weighted them, reporting an RMSE of 0.077 and $R^2$ of 0.88 on a six-year holdout, but with 28 annual observations, Gaussian-noise augmentation and no naive benchmark or significance test, and with the separation between model selection and the evaluation years left unclear \citep{liu2024desra}. Machine-learning ensembles for US corn yield showed that, under blocked sequential validation, optimised weighted ensembles beat stacked regressors because stacking assumes independent observations \citep{shahhosseini2020}, and an ensemble of CNN and DNN models explained about 77\,\% of county-level yield variation \citep{shahhosseini2021}. These findings motivate a constrained, time-ordered combination instead of a free-form stacked meta-regressor, and they show that reported accuracy depends heavily on validation design.
+
+\begin{table}[t]
+\caption{Summary and critique of the reviewed studies (2020--2025).}\label{tab:lit}
+\scriptsize
+\begin{tabularx}{\textwidth}{@{}p{2.3cm}p{2.9cm}p{3.4cm}X@{}}
+\toprule
+Study & Data / scope & Method & Gap relevant to this work \\
+\midrule
+\citet{mulupi2021} & 300 maize farmers, Kakamega (Kenya) & Tobit regression & Cross-sectional; no forecast \\
+\citet{ayalew2024} & Kenya subsidy 2022, household data & Fixed effects + IV & Causal micro-impact; no national projection \\
+\citet{omolo2023} & Kenya SAM, 54\,\% subsidy scenarios & CGE simulation & Scenario analysis; not data-driven forecasting \\
+\citet{amankwah2024} & Phone surveys, 6 SSA countries, 4 years & Descriptive/econometric & Price shocks and coping; no model of national use \\
+\citet{ikhlaq2023} & Large farm data set & Random forest & Application timing, not national demand \\
+\citet{jana2024} & Monthly urea/DAP prices, $\approx$30 years & Boruta + MODWT + RF + XAI & Prices, not quantities; high-frequency data \\
+\citet{coello2025} & Global country-crop rates 1961--2019 & XGBoost, HistGB, SHAP & Reconstruction of gaps; no temporal forecasting \\
+\citet{adalibieke2023} & Global crop-specific N 1961--2020 & Statistical reconstruction & Data product; uncertainty reported, not used in models \\
+\citet{kenduiywo2024} & Kenya, Malawi, Zambia maize yield & RHEAS + RF with EO data & Spatial yield; rich covariates \\
+\citet{makridakis2022m5} & 42\,840 retail series & Competition of ML/statistical methods & Large panel; unlike one short series \\
+\citet{makridakis2023dl} & M3 series & Statistical vs ML vs DL & Mixed on short non-stationary data \\
+\citet{petropoulos2022} & Review & Theory and practice & Principles; no fertilizer application \\
+\citet{cerqueira2020} & 62 real + synthetic series & Performance estimation & Evaluation design; not agricultural \\
+\citet{liu2024desra} & Corn yield, 28 years & Dynamic stacking (8 learners) & Single holdout, no benchmark/test \\
+\citet{shahhosseini2020} & US Corn Belt yield & ML ensembles, blocked CV & Weighted $>$ stacked for time series; yield target \\
+\citet{shahhosseini2021} & County-level corn yield & CNN-DNN ensembles & Needs large data; yield target \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Synthesis and gap.} Across themes, three patterns emerge. First, research on Kenyan fertilizer explains adoption and policy effects but does not forecast national use. Second, ML applications in agriculture concentrate on yield, price or spatial reconstruction with many observations; where series are short, authors report high accuracy on single holdouts rather than significance-tested comparisons with strong benchmarks. Third, no reviewed study uses the quality of each official observation (observed, estimated or imputed) as information when learning or combining forecasts, even though two of the data products reviewed are themselves reconstructions \citep{coello2025,adalibieke2023}. Our study fills the third gap while addressing the second: FAWSE conditions learning on FAO flags, uses a time-ordered constrained combination, and is evaluated against benchmarks with Diebold--Mariano tests.
+
+%% ------------------------------------------------------------------------------------------------ 3 METHODOLOGY
+\section{Methodology}\label{sec:method}
+The study follows the CRISP-DM cycle (Fig.~\ref{fig:crisp}). Business understanding fixes the task of forecasting national N, P$_2$O$_5$, K$_2$O and total nutrient use one to five years ahead. Data understanding audits three FAOSTAT extracts; data preparation cleans, integrates and transforms them into an annual panel; exploratory analysis tests the assumptions behind modelling; the modelling stage compares benchmarks, ML models and FAWSE; evaluation uses expanding-window validation and significance tests; optimisation tunes hyper-parameters on a window that precedes evaluation; and deployment publishes the forecasts in a dashboard. Every step is implemented in a Jupyter notebook that logs each cleaning action.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=5mm,
+  box/.style={rectangle,rounded corners,draw,thick,fill=blue!6,minimum width=2.35cm,minimum height=1.05cm,align=center,font=\scriptsize},
+  arr/.style={-{Stealth[length=2mm]},thick}]
+  \node[box] (b) {Problem \&\\ business\\ understanding};
+  \node[box,right=of b] (d) {Data\\ understanding\\ (3 FAOSTAT sets)};
+  \node[box,right=of d] (p) {Data preparation\\ clean $\cdot$ integrate\\ features $\cdot$ transform};
+  \node[box,right=of p] (e) {EDA\\ descriptive $+$\\ diagnostic};
+  \node[box,below=7mm of e] (m) {Modelling\\ 9 baselines $+$\\ FAWSE};
+  \node[box,left=of m] (v) {Evaluation\\ expanding window\\ DM tests};
+  \node[box,left=of v] (o) {Optimisation\\ tuning window\\ (origins $\le$2005)};
+  \node[box,left=of o] (dep) {Deployment\\ Streamlit\\ dashboard};
+  \draw[arr] (b)--(d); \draw[arr] (d)--(p); \draw[arr] (p)--(e); \draw[arr] (e)--(m);
+  \draw[arr] (m)--(v); \draw[arr] (v)--(o); \draw[arr] (o)--(dep);
+  \draw[arr,dashed] (v.north) -- ++(0,0.0) |- (p.south);
+\end{tikzpicture}
+\caption{Overall CRISP-DM workflow. The dashed arrow marks the feedback from evaluation to data preparation.}\label{fig:crisp}
+\end{figure}
+
+\subsection{Data collection and understanding}\label{sec:data}
+\textbf{Source, place and time.} The data are national annual statistics for Kenya from three FAOSTAT domains: Fertilizers by Nutrient (RFN, 1961--2024, 1\,108 records), Fertilizers by Product (RFB, 2002--2024, 1\,728 records; agricultural use only 2002--2021) and Land Use (RL, 1961--2025, 1\,780 records) \citep{fao2025rfn,fao2025rfb,fao2025rl}. Each record covers a calendar year (1~January to 31~December). The files were downloaded on \todo{DD-MM-YYYY}; the accompanying README describes 1961--2023 and 2002--2023, so the extracts come from a later revision than the documented period.
+
+\textbf{Instruments and procedure.} No physical instrument is involved. FAO sends a Fertilizers Questionnaire to national authorities and complements it with national publications; trade from 2002 comes from UN Comtrade (Harmonized System codes) and earlier trade from the questionnaire; product tonnes are converted to nutrient tonnes with default nutrient-content factors. Missing official values are filled by FAO through mirror trade data, interpolation, the balance equation or expert judgement, and each record carries a quality flag: A (official), E (estimated), I (imputed) or X (other international organisation). Issues encountered were the period mismatch above, the absence of exports before 1990, no product-level use for 2012--2017, and the near-total use of imputation for the 2010s.
+
+\textbf{Properties and target.} Table~\ref{tab:vars} lists the variables. The forecast target is annual agricultural use of each nutrient (and their sum) in tonnes of nutrient, a continuous, strictly positive variable modelled on the log-growth scale.
+
+\begin{table}[t]
+\caption{Variables used in the study.}\label{tab:vars}
+\scriptsize
+\begin{tabularx}{\textwidth}{@{}p{3.2cm}Xp{1.9cm}p{2.0cm}@{}}
+\toprule
+Variable & Description & Format & Unit \\
+\midrule
+\texttt{N\_use, P2O5\_use, K2O\_use, total\_use} & Agricultural use (\textbf{target}) & Continuous & t of nutrient \\
+\texttt{*\_imp, *\_exp} & Import and export quantity per nutrient (exports from 1990) & Continuous & t of nutrient \\
+\texttt{cropland, ag\_land, irrigation\_equipped} & Land areas (cropland $=$ agricultural land $-$ 21\,300) & Continuous & 1\,000 ha \\
+\texttt{population} (derived) & Use $\div$ use per capita & Continuous & thousand persons \\
+\texttt{ag\_value} (derived) & Use $\times10^{6}\div$ use per value of production & Continuous & constant Int\$ \\
+\texttt{unit\_import\_price} (diagnostic) & Import value $\div$ import quantity (2002--2024) & Continuous & USD per t product \\
+\texttt{Flag}, \texttt{Note} & FAO quality code (A,E,I,X); source description & Categorical, text & -- \\
+\texttt{Year} & Calendar reference year (time index) & Integer & year \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Data preparation}\label{sec:prep}
+\textbf{Cleaning.} Column types, dates and the M49 code (stored with a leading apostrophe) were fixed; constant geography columns were validated and dropped; exact and key duplicates were tested (none); and validity rules (non-negative values, year consistency, allowed flags, one unit per element) were checked. \texttt{Value} is complete in all records, so no measurement was deleted or imputed; the only blanks are in \texttt{Note}. Zeros were not treated as missing: production is zero or near zero because Kenya imports its fertilizer, and the absence of export records before 1990 means ``not reported'', not ``zero''. Flagged and unusual values (for example a K$_2$O fall of 88.9\,\% in 2002 followed by a rise of 1\,271\,\% in 2003) were kept and examined rather than removed, and every action was written to a cleaning log with row counts.
+
+\textbf{Feature engineering.} Population and the value of agricultural production were recovered by inverting FAO's per-capita and per-output indicators, and nutrient intensity (kg\,ha$^{-1}$), nutrient shares and net imports were derived. Forecast features for origin year $t$ use only information dated $\le t$: growth of use in $t$, $t{-}1$, $t{-}2$, the three-year mean growth, the deviation of log use from its five-year mean, import growth, the export-to-import ratio, and growth in cropland, population and output value, plus an indicator that use in $t$ is imputed (11 features).
+
+\textbf{Dimensionality reduction.} Dimensionality reduction was not applied, because the model uses 11 features and the panel has 29 columns, both below the 30-feature threshold, and the sample is too small to support a reduction step that itself needs fitting.
+
+\textbf{Integration.} Because all tables describe Kenya at annual resolution, they were joined on \texttt{Year} only into one panel of 64 rows (1961--2024). Product-domain tonnes were kept in a separate table and never added to nutrient tonnes, since the two domains differ in unit and overlap in content.
+
+\textbf{Transformation.} Use was transformed to log growth, $y_{t,h}=\ln U_{t+h}-\ln U_t$, because the log series are integrated of order one and variance rises with level. Inside every training fold, missing export ratios were imputed with the training median, features were winsorised at the 5th and 95th percentiles, and standardised before ridge regression; predictions were clipped to the training range of growth.
+
+\subsection{Exploratory data analytics}\label{sec:eda}
+Assumptions relevant to learning were tested explicitly. \emph{Sample size and features:} 64 annual points per nutrient (21--25 training rows at the first fold) limit model complexity. \emph{Stationarity:} augmented Dickey--Fuller \citep{dickey1979} and KPSS \citep{kwiatkowski1992} tests on log levels and first differences justify growth modelling. \emph{Spurious association:} Pearson correlation of levels was contrasted with Spearman correlation of growth rates, because trending series correlate regardless of causation. \emph{Accounting identity:} the gap between reported use and imports minus exports was computed by flag to show where imports leak the target. \emph{Anomalies and regimes:} robust $z$-scores of log changes, an Isolation Forest \citep{liu2008iforest}, a two-segment trend-break search and $k$-means clustering with silhouette selection described shocks and regimes. Each test is reported with its decision in Section~\ref{sec:results}.
+
+\subsection{Machine learning modelling}\label{sec:ml}
+Forecasts use the direct strategy: for each horizon $h=1,\dots,5$ a separate model maps features at origin $t$ to $y_{t,h}$. \textbf{Baselines:} naive (last value), drift, damped-trend exponential smoothing (ETS), ARIMA$(p,1,q)$ with drift (order chosen by AIC at every origin), ridge regression on own lags (Ridge-AR) and with external indicators (Ridge-EXOG), random forest \citep{breiman2001}, XGBoost \citep{chen2016xgboost} and the equal-weight mean of ETS, ARIMA, Ridge-EXOG, RF and XGB on the log scale (Ensemble).
+
+\textbf{Novel model: FAWSE.} FAWSE adds two computational steps to the ensemble. \emph{(1) Quality-weighted learning.} For a training sample whose target year $s{+}h$ carries flag $f$, the sample weight is
+\begin{equation}
+\omega(f)=\begin{cases}1, & f=\mathrm{A}\\ (1+w_I)/2, & f\in\{\mathrm{E},\mathrm{X}\}\\ w_I, & f=\mathrm{I}\end{cases}
+\end{equation}
+with $w_I\in(0,1]$; for the total series the weight is $1-(1-w_I)\,\pi$, where $\pi$ is the share of imputed components. Ridge, random forest and XGBoost are refitted with these weights (Ridge-TW, RF-TW, XGB-TW). \emph{(2) Constrained time-aware combination.} For base forecasts $k=1,\dots,K$ ($K=5$: ETS, ARIMA and the three weighted learners) let $e_{k,s}$ be the log error of model $k$ at origin $s$. At origin $t$ the weights are
+\begin{equation}
+\hat{\mathbf w}_t=\arg\min_{\mathbf w\ge 0,\ \mathbf 1^\top\mathbf w=1}\ \frac{1}{|S_t|}\sum_{s\in S_t}\Big(\sum_{k}w_k e_{k,s}\Big)^2,\qquad \tilde{\mathbf w}_t=\lambda\hat{\mathbf w}_t+(1-\lambda)\tfrac{1}{K},
+\end{equation}
+where $S_t=\{s: s+h\le t\}$ contains only errors that were observable at $t$ (equal weights are used if fewer than eight errors exist) and $\lambda$ is a shrinkage parameter. The combined forecast is $\ln U_t+\sum_k \tilde w_{k,t}\hat y^{(k)}_{t,h}$. Two ablations isolate each step: \emph{Stack-only} (unweighted tuned learners with constrained weights) and \emph{FAWSE-equal} (quality-weighted learners with equal weights).
+
+\subsection{Performance evaluation}\label{sec:eval}
+Models are scored on expanding-window forecasts: for every origin $t$ the model is fitted on data dated $\le t$ and forecasts $t{+}1,\dots,t{+}5$; random splits are never used. Metrics are MAE, RMSE and MAPE in tonnes, the log-scale error RMSLE, and relative MAE, $\mathrm{rMAE}=\mathrm{MAE}_{\text{model}}/\mathrm{MAE}_{\text{naive}}$, where values below one mean the model beats the benchmark; $R^2$ is not reported because any trending level series gives $R^2\approx1$ \citep{hyndman2021}. Differences between models are tested with the Diebold--Mariano test with the Harvey--Leybourne--Newbold correction \citep{diebold1995,harvey1997} on squared log errors, and equal accuracy across all models with the Friedman test. Prediction intervals are empirical 90\,\% quantiles of earlier log errors, and their coverage is checked against the nominal level. With 60 pairwise tests, p-values just below 0.05 are interpreted cautiously.
+
+\subsection{Optimisation}\label{sec:opt}
+Hyper-parameters are tuned only on forecast origins 1990--2005 (targets up to 2010) and the final comparison uses origins 2011--2023, so no tuned value has seen an evaluation target. Table~\ref{tab:opt} gives the search spaces; the selection criterion is the mean squared log error of one- and three-year-ahead forecasts across the four series. The quality weight $w_I$ is tuned with the tuned random forest as reference learner and reused for all learners, and $\lambda$ is chosen on origins 2000--2005.
+
+\begin{table}[t]
+\caption{Hyper-parameter search spaces (tuning window: origins 1990--2005).}\label{tab:opt}
+\scriptsize
+\begin{tabularx}{\textwidth}{@{}p{3.6cm}X@{}}
+\toprule
+Component & Values searched \\
+\midrule
+Ridge penalty (inner RidgeCV) & 30 values, $10^{-2}$ to $10^{3}$, log-spaced \\
+Random forest (200 trees) & max depth $\{2,3,4\}\times$ min leaf size $\{2,3,5\}$ \\
+XGBoost (subsample 0.8) & max depth $\{1,2,3\}\times$ learning rate $\{0.03,0.05,0.10\}\times$ trees $\{100,150,250\}$ \\
+Weight of imputed targets $w_I$ & $\{0.2,0.4,0.6,0.8,1.0\}$ ($1.0$ = no weighting) \\
+Shrinkage $\lambda$ & $\{0,\,0.5,\,1\}$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Deployment}\label{sec:deploy}
+The notebook exports the panel, flags, forecasts and evaluation metrics to CSV files. A Streamlit application (Fig.~\ref{fig:deploy}) reads only these files and offers four views: history and forecasts with FAWSE 90\,\% bands, a data-quality view of FAO flags by decade, a back-test table (MAE, RMSE, rMAE) and CSV download. The source and data are pushed to a public GitHub repository and deployed on Streamlit Community Cloud; planners access it through a web browser at \todo{deployed URL}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=6mm,
+  box/.style={rectangle,rounded corners,draw,thick,fill=green!7,minimum width=2.4cm,minimum height=1cm,align=center,font=\scriptsize},
+  arr/.style={-{Stealth[length=2mm]},thick}]
+  \node[box] (a) {FAOSTAT CSV\\ (3 domains)};
+  \node[box,right=of a] (b) {Notebook pipeline\\ clean $\cdot$ features\\ baselines $\cdot$ FAWSE};
+  \node[box,right=of b] (c) {\texttt{app\_data/}\\ CSV exports};
+  \node[box,right=of c] (d) {Streamlit\\ \texttt{app.py}};
+  \node[box,below=6mm of d] (e) {GitHub\\ repository};
+  \node[box,left=of e] (f) {Streamlit\\ Community Cloud};
+  \node[box,left=of f] (g) {Planners\\ (web browser)};
+  \draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d); \draw[arr] (d)--(e); \draw[arr] (e)--(f); \draw[arr] (f)--(g);
+\end{tikzpicture}
+\caption{Deployment workflow from raw FAOSTAT files to the public dashboard.}\label{fig:deploy}
+\end{figure}
+
+%% ------------------------------------------------------------------------------------------------ 4 RESULTS (CAT 2)
+\section{Results}\label{sec:results}
+\todo{CAT 2 (due 21 January 2027). Structure mirrors Section~\ref{sec:method}; each paragraph describes one figure or table. Fill from the notebook after the real run:
+data understanding and audit (flag timeline, Table of record counts); data preparation (cleaning-log summary); EDA (trends and composition, identity test, level versus growth correlation, stationarity, breaks); baseline model comparison; FAWSE versus baselines and ablations on origins 2011--2023 (rMAE table, DM tests); optimisation tables (\texttt{tuning\_rf.csv}, \texttt{tuning\_xgb.csv}, \texttt{tuning\_w\_imputed.csv}); interval coverage; five-year forecast with bands; deployed dashboard screenshots. Condense common results into combined tables and figures.}
+
+\section{Discussion}\label{sec:discussion}
+\todo{CAT 2. Same subsection structure as Results. Explain root causes with citations: the 2022 shock (price surge and subsidy introduction \citep{amankwah2024,ayalew2024}), why imputed years are hardest to predict, why external indicators add no skill, why FAWSE does or does not beat benchmarks (compare with \citep{shahhosseini2020,liu2024desra,makridakis2023dl}), limitations (annual national data, imputed target, missing rainfall/price/subsidy variables).}
+
+\section{Conclusion}\label{sec:conclusion}
+\todo{CAT 2: one paragraph, no numeric results; summarise the pipeline, the FAWSE idea and the deployment; last sentence states the wider application to other countries whose official statistics mix observed and imputed values.}
+
+\section*{Data and code availability}
+The FAOSTAT extracts are openly licensed (CC-BY-4.0) \citep{fao2025rfn,fao2025rfb,fao2025rl}. The notebook, dashboard source and exported data are available at \todo{GitHub URL}.
+
+\bibliographystyle{cas-model2-names}
+\bibliography{references}
+\end{document}
